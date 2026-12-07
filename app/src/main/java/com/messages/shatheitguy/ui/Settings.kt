@@ -248,10 +248,5 @@ fun FilteringScreen() {
                 SettingsRow("Blocked Contacts", last = true) { nav.push(Route.BlockedList) }
             }
         }
-        item {
-            SettingsGroup {
-                SettingsRow("All Settings", last = true) { nav.push(Route.Settings) }
-            }
-        }
     }
 }
