@@ -287,8 +287,8 @@ fun InboxScreen(isDefault: Boolean) {
                             } else {
                                 add(PopupItem("Unread", IosIcons.Envelope, checked = filter == Filter.Unread) { filter = Filter.Unread }.header("Filter By"))
                             }
-                            add(PopupItem("Manage Filtering", null, group = true) { nav.push(Route.Filtering) })
-                            add(PopupItem("Settings", null) { nav.push(Route.Settings) })
+                            add(PopupItem("Manage Filtering", IosIcons.Filter, group = true) { nav.push(Route.Filtering) })
+                            add(PopupItem("Settings", IosIcons.Sliders) { nav.push(Route.Settings) })
                         },
                     )
                 }
