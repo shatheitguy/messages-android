@@ -55,7 +55,7 @@ fun MessagesSettingsScreen(isDefault: Boolean) {
                 else SettingsRow("Set as Default", titleColor = systemAccent(), chevron = false, last = true) { askDefault() }
             }
         }
-        item { SettingsGroup(header = "Appearance") { AppearanceRow(app) } }
+        item { SettingsGroup(header = "Appearance", footer = "Rotate Screen lets Messages turn sideways with your phone. Off, it stays upright.") { AppearanceRow(app); RotateToggle(app) } }
         item {
             SettingsGroup(
                 header = "SMS / MMS",

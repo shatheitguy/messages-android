@@ -825,3 +825,24 @@ fun LazyListScope.commonSettings(appName: String, prefs: AppPrefs) {
 fun IosDropdown(expanded: Boolean, onDismiss: () -> Unit, items: List<Triple<String, ImageVector, () -> Unit>>) {
     IosPopupMenu(expanded, onDismiss, items.map { (label, icon, run) -> PopupItem(label, icon, run = run) })
 }
+
+// ---------- Screen rotation ----------
+
+/** Off by default: the app stays upright like the iPhone apps. Turn on Rotate Screen to follow the phone. */
+const val RotatePref = "rotateScreen"
+
+fun applyRotation(a: android.app.Activity) {
+    a.requestedOrientation = if (AppPrefs.get(a).flag(RotatePref, false)) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+    else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+}
+
+@Composable
+fun RotateToggle(prefs: AppPrefs) {
+    val ctx = LocalContext.current
+    SettingsToggle("Rotate Screen", prefs.flag(RotatePref, false), last = true) { on ->
+        prefs.setFlag(RotatePref, on)
+        var x: android.content.Context? = ctx
+        while (x is android.content.ContextWrapper && x !is android.app.Activity) x = x.baseContext
+        (x as? android.app.Activity)?.let { applyRotation(it) }
+    }
+}
