@@ -81,11 +81,12 @@ fun MessagesRoot(nav: Nav, resumeTick: Int) {
         val depth = nav.stack.size
         var lastDepth by remember { mutableIntStateOf(depth) }
         val forward = depth >= lastDepth
-        SideEffect { lastDepth = depth }
+        SideEffect { lastDepth = depth; nav.instant = false }
         AnimatedContent(
             targetState = nav.top,
             transitionSpec = {
-                if (forward) (slideInHorizontally(tween(320)) { it } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(320)) { -it / 4 } + fadeOut(tween(260)))
+                if (nav.instant) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                else if (forward) (slideInHorizontally(tween(320)) { it } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(320)) { -it / 4 } + fadeOut(tween(260)))
                 else (slideInHorizontally(tween(320)) { -it / 4 } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(320)) { it } + fadeOut(tween(260)))
             },
             contentKey = { r -> if (r is Route.Chat) "chat${r.threadId}" else r.toString() },

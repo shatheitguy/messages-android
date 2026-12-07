@@ -89,12 +89,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openWith(to: List<String>, text: String, atts: List<Attachment>) {
+        nav.instant = true
         if (to.isEmpty()) { nav.home(); nav.push(Route.New(text, atts)); return }
-        lifecycleScope.launch {
-            val thread = withContext(Dispatchers.IO) { runCatching { Store.get(this@MainActivity).threadIdFor(to) }.getOrNull() }
-            if (thread == null) { nav.home(); nav.push(Route.New(text, atts, to)) }
-            else nav.openChat(Route.Chat(thread, text, atts))
-        }
+        // Found right away (a quick lookup), so the conversation is the first thing drawn: no inbox
+        // flashing first and no second page sliding in on top of it.
+        val thread = runCatching { Store.get(this).threadIdFor(to) }.getOrNull()
+        if (thread == null) { nav.home(); nav.push(Route.New(text, atts, to)) }
+        else nav.openChat(Route.Chat(thread, text, atts))
     }
 
     private fun Uri.getQueryParameterSafe(key: String): String? = runCatching {

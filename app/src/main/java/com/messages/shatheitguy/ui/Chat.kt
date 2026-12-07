@@ -57,8 +57,10 @@ fun ChatScreen(route: Route.Chat) {
     }
     val group = recipients.size > 1
     val name = rememberNames(recipients)
-    val messages by produceState<List<Message>?>(null, threadId, store.version) {
+    // Starts from what was shown last time for this conversation, so reopening it doesn't flash empty.
+    val messages by produceState<List<Message>?>(chatCache.get(threadId), threadId, store.version) {
         value = withContext(Dispatchers.IO) { runCatching { store.loadMessages(threadId) }.getOrDefault(emptyList()) }
+            .also { chatCache.put(threadId, it) }
     }
     val list = messages ?: emptyList()
     val layout = remember(list) { Grouping.layout(list.map { Grouping.Key(it.date, it.outgoing, it.address) }) }
@@ -344,3 +346,6 @@ fun ChatScreen(route: Route.Chat) {
         )
     }
 }
+
+/** The last messages shown for recent conversations. */
+internal val chatCache = android.util.LruCache<Long, List<Message>>(24)

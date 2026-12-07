@@ -26,6 +26,8 @@ class Nav(private val ctx: android.content.Context) {
     fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
     /** Opens a conversation on top of the inbox (used by notifications and links). */
     fun openChat(r: Route.Chat) { home(); stack += r }
+    /** The next page change happens without the slide (a conversation another app asked for). */
+    var instant = false
     fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 }
 
