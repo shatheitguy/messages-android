@@ -99,6 +99,7 @@ fun MessagesRoot(nav: Nav, resumeTick: Int) {
                     is Route.Details -> DetailsScreen(r.threadId)
                     Route.Settings -> MessagesSettingsScreen(isDefault)
                     Route.BlockedList -> BlockedScreen()
+                    Route.Filtering -> FilteringScreen()
                 }
             }
         }

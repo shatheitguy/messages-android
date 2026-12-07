@@ -13,6 +13,7 @@ sealed class Route {
     data class Details(val threadId: Long) : Route()
     data object Settings : Route()
     data object BlockedList : Route()
+    data object Filtering : Route()
 }
 
 class Nav(private val ctx: android.content.Context) {

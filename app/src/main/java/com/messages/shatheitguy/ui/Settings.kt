@@ -62,8 +62,6 @@ fun MessagesSettingsScreen(isDefault: Boolean) {
                 footer = "Group texts as MMS keeps everyone in one conversation; turning it off sends a separate text to each person. " +
                     "Picture messages use mobile data.",
             ) {
-                var island by remember { mutableStateOf(Island.enabled(ctx) && Island.allowed(ctx)) }
-                SettingsToggle("Camera Island", island) { Island.setEnabled(ctx, it); island = it }
                 SettingsToggle("Delivery Reports", prefs.deliveryReports) { prefs.deliveryReports = it }
                 SettingsToggle("Group Messaging (MMS)", prefs.groupMms) { prefs.groupMms = it }
                 SettingsToggle("Download Picture Messages", prefs.autoDownload) { prefs.autoDownload = it }
@@ -87,7 +85,7 @@ fun MessagesSettingsScreen(isDefault: Boolean) {
         item {
             SettingsGroup(
                 header = "Message Filtering",
-                footer = "Sorts texts from people who aren't in your contacts (and you haven't replied to) into Unknown Senders. Pick the list from the ••• menu.",
+                footer = "Sorts texts from people who aren't in your contacts (and you haven't replied to) into Unknown Senders. Pick Primary or Secondary from the filter menu.",
             ) {
                 SettingsToggle("Filter Unknown Senders", prefs.filterUnknown) { prefs.filterUnknown = it }
                 SettingsRow("Blocked Contacts", last = true) { nav.push(Route.BlockedList) }
@@ -226,6 +224,33 @@ fun BlockedScreen() {
                         }.padding(8.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+/** "Manage Filtering" from the inbox's filter menu, like iOS: just the filtering settings. */
+@Composable
+fun FilteringScreen() {
+    val ctx = LocalContext.current
+    val nav = LocalNav.current
+    val prefs = Prefs.get(ctx)
+    SettingsPage("Message Filtering", onBack = { nav.pop() }) {
+        item {
+            SettingsGroup(
+                footer = "Texts from people who aren't in your contacts, and you haven't replied to, go to Secondary and get an S. Primary has everyone else.",
+            ) {
+                SettingsToggle("Filter Unknown Senders", prefs.filterUnknown, last = true) { prefs.filterUnknown = it }
+            }
+        }
+        item {
+            SettingsGroup {
+                SettingsRow("Blocked Contacts", last = true) { nav.push(Route.BlockedList) }
+            }
+        }
+        item {
+            SettingsGroup {
+                SettingsRow("All Settings", last = true) { nav.push(Route.Settings) }
             }
         }
     }
