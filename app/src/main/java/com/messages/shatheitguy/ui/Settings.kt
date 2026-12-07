@@ -62,6 +62,8 @@ fun MessagesSettingsScreen(isDefault: Boolean) {
                 footer = "Group texts as MMS keeps everyone in one conversation; turning it off sends a separate text to each person. " +
                     "Picture messages use mobile data.",
             ) {
+                var island by remember { mutableStateOf(Island.enabled(ctx) && Island.allowed(ctx)) }
+                SettingsToggle("Camera Island", island) { Island.setEnabled(ctx, it); island = it }
                 SettingsToggle("Delivery Reports", prefs.deliveryReports) { prefs.deliveryReports = it }
                 SettingsToggle("Group Messaging (MMS)", prefs.groupMms) { prefs.groupMms = it }
                 SettingsToggle("Download Picture Messages", prefs.autoDownload) { prefs.autoDownload = it }
@@ -113,12 +115,6 @@ fun MessagesSettingsScreen(isDefault: Boolean) {
                     "Your carrier's normal texting rates apply.",
             ) {
                 SettingsRow("Chat Type", value = "SMS / MMS", chevron = false, last = true)
-            }
-        }
-        item {
-            SettingsGroup(header = "Our Apps") {
-                OurAppRow("Photos", Updater.PHOTOS_PKG, "An iPhone-style gallery")
-                OurAppRow("Files", Updater.FILES_PKG, "An iPhone-style file manager", last = true)
             }
         }
         commonSettings("Messages", app)

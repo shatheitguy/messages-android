@@ -1,5 +1,6 @@
 package com.messages.shatheitguy.ui
 
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -47,7 +48,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private enum class Filter(val label: String) { All("All Messages"), Known("Known Senders"), Unknown("Unknown Senders"), Unread("Unread Messages") }
+private enum class Filter(val label: String) { All("Messages"), Known("Primary"), Unknown("Secondary"), Unread("Unread"), Deleted("Recently Deleted") }
+
+private const val KeepDeleted = 30L * 24 * 60 * 60 * 1000
 
 @Composable
 fun InboxScreen(isDefault: Boolean) {
@@ -65,24 +68,47 @@ fun InboxScreen(isDefault: Boolean) {
     var openRow by remember { mutableStateOf<Long?>(null) }
     var confirmDelete by remember { mutableStateOf<Set<Long>?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
+    var editMenu by remember { mutableStateOf(false) }
+    var editingPins by remember { mutableStateOf(false) }
+    var confirmErase by remember { mutableStateOf<Set<Long>?>(null) }
     val askDefault = rememberDefaultRequest { }
 
     // Who's a contact (or someone we've replied to): iOS's "Known Senders".
-    val known by produceState(emptySet<Long>(), store.conversations, store.repliedThreads) {
+    val knownOrNull by produceState<Set<Long>?>(null, store.conversations, store.repliedThreads) {
         value = withContext(Dispatchers.IO) {
             store.conversations.filter { cv -> cv.threadId in store.repliedThreads || cv.recipients.any { Contacts.isKnown(ctx, it) } }
                 .map { it.threadId }.toSet()
         }
     }
-    val all = store.conversations
-    val filtered = when (if (prefs.filterUnknown) filter else if (filter == Filter.Unread) Filter.Unread else Filter.All) {
+    val known = knownOrNull.orEmpty()
+    // A conversation in Recently Deleted comes back if a new message arrives in it.
+    val trashed = prefs.deleted
+    fun isTrashed(cv: Conversation) = trashed[cv.threadId]?.let { cv.date <= it } == true
+    val all = store.conversations.filter { !isTrashed(it) }
+    val bin = store.conversations.filter { isTrashed(it) }
+    LaunchedEffect(store.conversations, trashed) {
+        if (!store.loaded) return@LaunchedEffect
+        val ids = store.conversations.map { it.threadId }.toSet()
+        val back = trashed.keys.filter { id -> id !in ids || store.conversation(id)?.let { !isTrashed(it) } == true }
+        if (back.isNotEmpty()) prefs.restore(back)
+        // Gone for good after 30 days, like iOS.
+        val old = trashed.filter { System.currentTimeMillis() - it.value > KeepDeleted }.keys
+        if (old.isNotEmpty()) {
+            withContext(Dispatchers.IO) { store.deleteThreads(old) }
+            prefs.restore(old); store.refresh()
+        }
+    }
+    val inBin = filter == Filter.Deleted
+    val filtered = when (if (prefs.filterUnknown || filter == Filter.Unread || inBin) filter else Filter.All) {
         Filter.All -> all
         Filter.Known -> all.filter { it.threadId in known }
         Filter.Unknown -> all.filter { it.threadId !in known }
         Filter.Unread -> all.filter { it.unread }
+        Filter.Deleted -> bin.sortedByDescending { trashed[it.threadId] ?: 0L }
     }
     val pinned = prefs.pinned.mapNotNull { id -> all.firstOrNull { it.threadId == id } }
-    val rows = filtered.filter { it.threadId !in prefs.pinned || query.isNotBlank() }
+    val rows = filtered.filter { inBin || it.threadId !in prefs.pinned || query.isNotBlank() }
+    val selecting = editing || inBin
     val searching = query.isNotBlank()
     val hits by produceState(emptyList<Message>(), query, store.version) {
         value = if (query.isBlank()) emptyList() else withContext(Dispatchers.IO) { runCatching { store.search(query.trim()) }.getOrDefault(emptyList()) }
@@ -94,12 +120,19 @@ fun InboxScreen(isDefault: Boolean) {
         }
     }
 
+    // Delete moves conversations to Recently Deleted; erase removes them for good.
     fun delete(ids: Set<Long>) {
-        scope.launch {
-            withContext(Dispatchers.IO) { store.deleteThreads(ids); ids.forEach { Notifier.cancel(ctx, it) } }
-            store.refresh()
-        }
+        prefs.trash(ids)
+        ids.forEach { Notifier.cancel(ctx, it) }
         selected = emptySet(); editing = false
+    }
+
+    fun erase(ids: Set<Long>) {
+        scope.launch {
+            withContext(Dispatchers.IO) { store.deleteThreads(ids) }
+            prefs.restore(ids); store.refresh()
+        }
+        selected = emptySet()
     }
 
     fun setRead(id: Long, read: Boolean) {
@@ -113,23 +146,31 @@ fun InboxScreen(isDefault: Boolean) {
     val targets = rememberDragSelectTargets()
     // Back leaves Select (like Done) or clears the search, instead of closing Messages.
     androidx.activity.compose.BackHandler(enabled = editing) { editing = false; selected = emptySet() }
+    androidx.activity.compose.BackHandler(enabled = editingPins) { editingPins = false }
+    androidx.activity.compose.BackHandler(enabled = inBin && !editing) { filter = Filter.All; selected = emptySet() }
     androidx.activity.compose.BackHandler(enabled = !editing && query.isNotEmpty()) { query = "" }
     Box(Modifier.fillMaxSize().background(c.bg)) {
         LazyColumn(
-            Modifier.fillMaxSize().dragToSelect(editing, listState, targets, rows.map { it.threadId }, selected, { selected = it }),
+            Modifier.fillMaxSize().dragToSelect(selecting, listState, targets, rows.map { it.threadId }, selected, { selected = it }),
             state = listState,
-            contentPadding = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (editing) 80.dp else 84.dp),
+            contentPadding = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 84.dp),
         ) {
             item {
                 Spacer(Modifier.statusBarsPadding().height(58.dp))
                 Text(
-                    if (prefs.filterUnknown && filter != Filter.All) filter.label else "Messages",
+                    filter.label,
                     fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.label, letterSpacing = (-0.5).sp,
                     modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
                 )
                 Spacer(Modifier.height(4.dp))
             }
-            if (!isDefault && !searching) item {
+            if (inBin) item {
+                Text(
+                    "Conversations are removed for good 30 days after you delete them.",
+                    fontSize = 15.sp, color = c.secondary, modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                )
+            }
+            if (!isDefault && !searching && !inBin) item {
                 Row(
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
                         .background(if (c.dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)).padding(14.dp),
@@ -162,21 +203,24 @@ fun InboxScreen(isDefault: Boolean) {
                 }
                 return@LazyColumn
             }
-            if (pinned.isNotEmpty() && !editing) item { PinnedGrid(pinned) }
+            if (pinned.isNotEmpty() && !editing && !inBin && filter == Filter.All) item { PinnedGrid(pinned, editingPins) }
             if (store.loaded && rows.isEmpty() && pinned.isEmpty()) item {
                 Column(Modifier.fillMaxWidth().padding(top = 90.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(IosIcons.BubbleOutline, null, tint = c.tertiary, modifier = Modifier.size(56.dp))
+                    Icon(if (inBin) IosIcons.Trash else IosIcons.BubbleOutline, null, tint = c.tertiary, modifier = Modifier.size(56.dp))
                     Spacer(Modifier.height(10.dp))
-                    Text(if (filter == Filter.All) "No Messages" else "No ${filter.label}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.label)
+                    Text(
+                        when (filter) { Filter.All -> "No Messages"; Filter.Deleted -> "No Recently Deleted Messages"; else -> "No ${filter.label} Messages" },
+                        fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.label, textAlign = TextAlign.Center,
+                    )
                     Spacer(Modifier.height(4.dp))
-                    Text("Tap the compose button to start a conversation.", fontSize = 15.sp, color = c.secondary)
+                    if (!inBin) Text("Tap the compose button to start a conversation.", fontSize = 15.sp, color = c.secondary)
                 }
             }
             items(rows, key = { it.threadId }) { cv ->
                 val id = cv.threadId
                 Box(Modifier.selectTarget(targets, id)) { SwipeRow(
                     key = id, open = openRow == id, onOpen = { openRow = if (it) id else if (openRow == id) null else openRow },
-                    enabled = !editing,
+                    enabled = !selecting && !editingPins,
                     leading = listOf(SwipeAction(if (cv.unread) "Read" else "Unread", if (cv.unread) IosIcons.EnvelopeOpen else IosIcons.Envelope, accent) { setRead(id, cv.unread) }),
                     trailing = listOf(
                         SwipeAction(if (id in prefs.muted) "Show Alerts" else "Hide Alerts", if (id in prefs.muted) IosIcons.Bell else IosIcons.BellSlash, Color(0xFF5856D6)) { prefs.toggleMute(id) },
@@ -184,9 +228,13 @@ fun InboxScreen(isDefault: Boolean) {
                     ),
                 ) {
                     ConversationRow(
-                        cv, editing = editing, selected = id in selected, muted = id in prefs.muted,
+                        cv, editing = selecting, selected = id in selected, muted = id in prefs.muted,
+                        secondary = prefs.filterUnknown && filter == Filter.All && knownOrNull != null && id !in known,
+                        daysLeft = if (inBin) trashed[id]?.let { ((KeepDeleted - (System.currentTimeMillis() - it)) / 86_400_000L + 1).coerceAtLeast(1) } else null,
+                        pinButton = if (editingPins) ({ prefs.togglePin(id) }) else null,
                         onClick = {
-                            if (editing) selected = if (id in selected) selected - id else selected + id
+                            if (selecting) selected = if (id in selected) selected - id else selected + id
+                            else if (editingPins) prefs.togglePin(id)
                             else nav.push(Route.Chat(id))
                         },
                         menu = listOf(
@@ -207,22 +255,39 @@ fun InboxScreen(isDefault: Boolean) {
                 .statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp).height(52.dp),
         ) {
             Box(Modifier.align(Alignment.CenterStart)) {
-                if (editing) GlassPill("Done", color = accent) { editing = false; selected = emptySet() }
-                else GlassPill("Edit") { editing = true; openRow = null }
+                when {
+                    editing -> GlassPill("Done", color = accent) { editing = false; selected = emptySet() }
+                    editingPins -> GlassPill("Done", color = accent) { editingPins = false }
+                    inBin -> GlassCircle(IosIcons.ChevronLeft) { filter = Filter.All; selected = emptySet() }
+                    else -> {
+                        GlassPill("Edit") { editMenu = true }
+                        IosPopupMenu(
+                            editMenu, { editMenu = false },
+                            listOf(
+                                PopupItem("Select Messages", IosIcons.CheckCircle) { editing = true; openRow = null },
+                                PopupItem("Edit Pins", IosIcons.Pin) { editingPins = true; openRow = null },
+                                PopupItem("Set Up Name & Photo", IosIcons.PersonCircle) { openMyCard(ctx) },
+                            ),
+                        )
+                    }
+                }
             }
             Box(Modifier.align(Alignment.CenterEnd)) {
-                if (!editing) {
+                if (!editing && !editingPins && !inBin) {
                     GlassCircle(IosIcons.Filter, tint = if (filter != Filter.All) accent else null) { menuOpen = true }
                     IosPopupMenu(
                         menuOpen, { menuOpen = false },
                         buildList {
+                            add(PopupItem("Messages", IosIcons.Bubbles, checked = filter == Filter.All) { filter = Filter.All })
+                            add(PopupItem("Recently Deleted", IosIcons.Trash) { filter = Filter.Deleted; selected = emptySet() })
                             if (prefs.filterUnknown) {
-                                Filter.entries.forEach { f -> add(PopupItem(f.label, null, checked = filter == f) { filter = f }) }
+                                add(PopupItem("Primary", null, checked = filter == Filter.Known) { filter = Filter.Known }.header("Filter By").badge("P"))
+                                add(PopupItem("Secondary", null, checked = filter == Filter.Unknown) { filter = Filter.Unknown }.badge("S"))
+                                add(PopupItem("Unread", IosIcons.Envelope, checked = filter == Filter.Unread) { filter = Filter.Unread })
                             } else {
-                                add(PopupItem("All Messages", null, checked = filter != Filter.Unread) { filter = Filter.All })
-                                add(PopupItem("Unread Messages", null, checked = filter == Filter.Unread) { filter = Filter.Unread })
+                                add(PopupItem("Unread", IosIcons.Envelope, checked = filter == Filter.Unread) { filter = Filter.Unread }.header("Filter By"))
                             }
-                            add(PopupItem("Settings", IosIcons.Sliders, group = true) { nav.push(Route.Settings) })
+                            add(PopupItem("Manage Filtering", null, group = true) { nav.push(Route.Settings) })
                         },
                     )
                 }
@@ -230,7 +295,7 @@ fun InboxScreen(isDefault: Boolean) {
         }
 
         // Search floats at the bottom in a glass bar, like iOS Messages, and rides up with the keyboard.
-        if (!editing) {
+        if (!selecting && !editingPins) {
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg.copy(alpha = 0.85f))))
@@ -245,24 +310,43 @@ fun InboxScreen(isDefault: Boolean) {
         }
 
         // Edit mode bar.
-        AnimatedVisibility(editing, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+        // Select bar, like iOS: a glass Read/Unread pill on the left, the bin on the right.
+        AnimatedVisibility(editing && !inBin, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+            val anyUnread = all.any { it.threadId in selected && it.unread }
             Row(
-                Modifier.fillMaxWidth().background(c.bar).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp),
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    if (selected.isEmpty()) "Read All" else "Read", color = accent, fontSize = 17.sp,
-                    modifier = Modifier.tap {
-                        val ids = if (selected.isEmpty()) all.filter { it.unread }.map { it.threadId } else selected.toList()
-                        scope.launch { withContext(Dispatchers.IO) { ids.forEach { store.markRead(it); Notifier.cancel(ctx, it) } }; store.refresh() }
-                        editing = false; selected = emptySet()
-                    },
-                )
+                GlassPill(
+                    when { selected.isEmpty() -> "Read All"; anyUnread -> "Read"; else -> "Unread" },
+                    enabled = selected.isNotEmpty() || all.any { it.unread },
+                ) {
+                    val read = selected.isEmpty() || anyUnread
+                    val ids = if (selected.isEmpty()) all.filter { it.unread }.map { it.threadId } else selected.toList()
+                    scope.launch {
+                        withContext(Dispatchers.IO) { ids.forEach { if (read) { store.markRead(it); Notifier.cancel(ctx, it) } else store.markUnread(it) } }
+                        store.refresh()
+                    }
+                    editing = false; selected = emptySet()
+                }
                 Spacer(Modifier.weight(1f))
-                Text(
-                    "Delete", color = if (selected.isEmpty()) c.tertiary else c.red, fontSize = 17.sp,
-                    modifier = Modifier.tap(enabled = selected.isNotEmpty()) { confirmDelete = selected },
-                )
+                GlassCircle(IosIcons.Trash, tint = if (selected.isEmpty()) c.tertiary else c.red, enabled = selected.isNotEmpty()) { confirmDelete = selected }
+            }
+        }
+        // Recently Deleted: Recover or Delete for good.
+        AnimatedVisibility(inBin && rows.isNotEmpty(), Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassPill(if (selected.isEmpty()) "Recover All" else "Recover", color = accent) {
+                    prefs.restore(if (selected.isEmpty()) rows.map { it.threadId } else selected.toList())
+                    selected = emptySet()
+                }
+                Spacer(Modifier.weight(1f))
+                GlassPill(if (selected.isEmpty()) "Delete All" else "Delete", color = c.red) {
+                    confirmErase = if (selected.isEmpty()) rows.map { it.threadId }.toSet() else selected
+                }
             }
         }
     }
@@ -270,10 +354,19 @@ fun InboxScreen(isDefault: Boolean) {
     confirmDelete?.let { ids ->
         ConfirmDialog(
             title = if (ids.size == 1) "Delete Conversation?" else "Delete ${ids.size} Conversations?",
-            message = "This permanently deletes the messages from this phone. It can't be undone.",
+            message = "You can recover it from Recently Deleted for 30 days.".let { if (ids.size == 1) it else it.replace(" it ", " them ") },
             confirm = "Delete",
             onDismiss = { confirmDelete = null; openRow = null },
             onConfirm = { confirmDelete = null; openRow = null; delete(ids) },
+        )
+    }
+    confirmErase?.let { ids ->
+        ConfirmDialog(
+            title = if (ids.size == 1) "Delete Conversation?" else "Delete ${ids.size} Conversations?",
+            message = "This permanently deletes the messages from this phone. It can't be undone.",
+            confirm = "Delete",
+            onDismiss = { confirmErase = null },
+            onConfirm = { confirmErase = null; erase(ids) },
         )
     }
 }
@@ -321,7 +414,7 @@ private fun SearchHit(m: Message, query: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PinnedGrid(pinned: List<Conversation>) {
+private fun PinnedGrid(pinned: List<Conversation>, editing: Boolean = false) {
     val c = LocalIos.current
     val nav = LocalNav.current
     val prefs = Prefs.get(LocalContext.current)
@@ -334,12 +427,19 @@ private fun PinnedGrid(pinned: List<Conversation>) {
                     var menu by remember { mutableStateOf(false) }
                     val name = rememberNames(cv.recipients)
                     Column(
-                        Modifier.weight(1f).padding(vertical = 8.dp).combinedTap({ nav.push(Route.Chat(cv.threadId)) }, { menu = true }),
+                        Modifier.weight(1f).padding(vertical = 8.dp).combinedTap(
+                            { if (editing) prefs.togglePin(cv.threadId) else nav.push(Route.Chat(cv.threadId)) },
+                            if (editing) null else ({ menu = true }),
+                        ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box {
                             Avatar(cv.recipients, 82.dp)
-                            if (cv.unread) Box(Modifier.align(Alignment.TopStart).size(16.dp).clip(CircleShape).background(c.bg).padding(2.dp).clip(CircleShape).background(accent))
+                            if (cv.unread && !editing) Box(Modifier.align(Alignment.TopStart).size(16.dp).clip(CircleShape).background(c.bg).padding(2.dp).clip(CircleShape).background(accent))
+                            if (editing) Box(
+                                Modifier.align(Alignment.TopStart).size(26.dp).clip(CircleShape).background(if (c.dark) Color(0xFF3A3A3C) else Color(0xFFE5E5EA)),
+                                contentAlignment = Alignment.Center,
+                            ) { Box(Modifier.width(11.dp).height(2.dp).clip(CircleShape).background(c.label)) }
                             IosPopupMenu(
                                 menu, { menu = false }, spotlight = true,
                                 items = listOf(PopupItem("Unpin", IosIcons.PinSlash) { prefs.togglePin(cv.threadId) }),
@@ -368,6 +468,12 @@ fun ConversationRow(
     muted: Boolean = false,
     onClick: () -> Unit,
     menu: List<PopupItem> = emptyList(),
+    /** An unknown sender, marked with iOS's S. */
+    secondary: Boolean = false,
+    /** In Recently Deleted: days until it's removed for good. */
+    daysLeft: Long? = null,
+    /** Edit Pins: a yellow pin button on the right. */
+    pinButton: (() -> Unit)? = null,
 ) {
     val c = LocalIos.current
     val accent = systemAccent()
@@ -401,16 +507,35 @@ fun ConversationRow(
                         Icon(IosIcons.Exclaim, null, tint = c.red, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                     }
-                    Text(Fmt.list(cv.date), fontSize = 15.sp, color = c.secondary, maxLines = 1)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(IosIcons.ChevronRight, null, tint = c.tertiary, modifier = Modifier.size(13.dp))
+                    Text(daysLeft?.let { if (it == 1L) "1 day" else "$it days" } ?: Fmt.list(cv.date), fontSize = 15.sp, color = c.secondary, maxLines = 1)
+                    if (!editing && pinButton == null) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(IosIcons.ChevronRight, null, tint = c.tertiary, modifier = Modifier.size(13.dp))
+                    }
                 }
                 Spacer(Modifier.height(2.dp))
+                val preview = cv.snippet.ifBlank { if (cv.hasAttachment) "Attachment" else " " }.replace('\n', ' ')
                 Text(
-                    cv.snippet.ifBlank { if (cv.hasAttachment) "Attachment" else " " }.replace('\n', ' '),
+                    if (!secondary) androidx.compose.ui.text.AnnotatedString(preview) else androidx.compose.ui.text.buildAnnotatedString {
+                        appendInlineContent("s", "S"); append(" "); append(preview)
+                    },
+                    inlineContent = mapOf("s" to androidx.compose.foundation.text.InlineTextContent(
+                        androidx.compose.ui.text.Placeholder(16.sp, 16.sp, androidx.compose.ui.text.PlaceholderVerticalAlign.Center),
+                    ) {
+                        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(4.dp)).background(c.secondary), contentAlignment = Alignment.Center) {
+                            Text("S", fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, color = c.bg)
+                        }
+                    }),
                     fontSize = 15.sp, color = c.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp,
                     modifier = Modifier.heightIn(min = 38.dp),
                 )
+            }
+            if (pinButton != null) {
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(Color(0xFFFFCC00)).tap(onClick = pinButton),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(IosIcons.Pin, "Pin", tint = Color.White, modifier = Modifier.size(18.dp)) }
             }
         }
         Box(Modifier.align(Alignment.BottomStart).padding(start = 88.dp).fillMaxWidth().height(0.5.dp).background(c.separator))
@@ -541,4 +666,19 @@ private fun GlassSearchBar(value: String, onChange: (String) -> Unit) {
             }
         }
     }
+}
+
+/** "Set Up Name & Photo": opens your own card (the phone's profile contact). */
+private fun openMyCard(ctx: android.content.Context) {
+    val profile = android.provider.ContactsContract.Profile.CONTENT_URI
+    val tries = listOf(
+        android.content.Intent(android.content.Intent.ACTION_EDIT, profile),
+        android.content.Intent(android.content.Intent.ACTION_VIEW, profile),
+        android.content.Intent(android.content.Intent.ACTION_INSERT, android.provider.ContactsContract.Contacts.CONTENT_URI)
+            .putExtra("android.provider.extra.IS_USER_PROFILE", true),
+    )
+    for (i in tries) {
+        if (runCatching { ctx.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+    }
+    android.widget.Toast.makeText(ctx, "Set up your card in the Contacts app.", android.widget.Toast.LENGTH_SHORT).show()
 }

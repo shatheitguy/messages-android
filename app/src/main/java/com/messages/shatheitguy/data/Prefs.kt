@@ -22,6 +22,25 @@ class Prefs private constructor(ctx: Context) {
         p.edit().putString("pinned", pinned.joinToString(",")).apply()
     }
 
+    /** Recently Deleted: conversation → when it was deleted (ms). Kept 30 days, then removed for good. */
+    var deleted by mutableStateOf(
+        (p.getString("deleted", "") ?: "").split(',').mapNotNull { e ->
+            val (id, t) = e.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+            (id.toLongOrNull() ?: return@mapNotNull null) to (t.toLongOrNull() ?: return@mapNotNull null)
+        }.toMap()
+    )
+        private set
+
+    private fun saveDeleted() = p.edit().putString("deleted", deleted.entries.joinToString(",") { "${it.key}:${it.value}" }).apply()
+
+    fun trash(ids: Collection<Long>, now: Long = System.currentTimeMillis()) {
+        deleted = deleted + ids.associateWith { now }
+        pinned.filter { it in ids }.forEach { togglePin(it) }
+        saveDeleted()
+    }
+
+    fun restore(ids: Collection<Long>) { deleted = deleted - ids.toSet(); saveDeleted() }
+
     fun toggleMute(id: Long) {
         muted = if (id in muted) muted - id else muted + id
         p.edit().putStringSet("muted", muted.map { "$it" }.toSet()).apply()
@@ -40,8 +59,8 @@ class Prefs private constructor(ctx: Context) {
     private val _autoDownload = flag("autoDownload", true)
     var autoDownload: Boolean get() = _autoDownload.value; set(v) { _autoDownload.value = v; save("autoDownload", v) }
 
-    private val _filterUnknown = flag("filterUnknown", false)
-    /** Show Known / Unknown Senders tabs, like iOS's "Filter Unknown Senders". */
+    private val _filterUnknown = flag("filterUnknown", true)
+    /** Primary / Secondary filters and the S mark on unknown senders, like iOS's "Filter Unknown Senders". */
     var filterUnknown: Boolean get() = _filterUnknown.value; set(v) { _filterUnknown.value = v; save("filterUnknown", v) }
 
     private val _counter = flag("charCount", true)

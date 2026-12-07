@@ -458,6 +458,21 @@ object IosIcons {
             moveTo(10f, 21f); lineTo(14f, 21f)
         }
     }
+    val CheckCircle by lazy { stroked("checkcircle") { circle(12f, 12f, 9f); moveTo(8f, 12.4f); lineTo(10.8f, 15.1f); lineTo(16.1f, 9.3f) } }
+    val PersonCircle by lazy {
+        stroked("personcircle") {
+            circle(12f, 12f, 9f); circle(12f, 10f, 3.1f)
+            moveTo(6.4f, 18.4f); curveTo(7.6f, 16.1f, 9.6f, 15f, 12f, 15f); curveTo(14.4f, 15f, 16.4f, 16.1f, 17.6f, 18.4f)
+        }
+    }
+    val Bubbles by lazy {
+        stroked("bubbles") {
+            moveTo(9.5f, 4.5f); curveTo(5.4f, 4.5f, 2.5f, 7f, 2.5f, 10f); curveTo(2.5f, 11.7f, 3.4f, 13.1f, 4.8f, 14.1f); lineTo(4.2f, 16.6f); lineTo(7.2f, 15.2f)
+            moveTo(16.5f, 4.8f); curveTo(13.5f, 3.6f, 9.6f, 4.3f, 7.8f, 7f)
+            moveTo(14.5f, 8.5f); curveTo(18.6f, 8.5f, 21.5f, 11f, 21.5f, 14f); curveTo(21.5f, 15.7f, 20.6f, 17.1f, 19.2f, 18.1f); lineTo(19.8f, 20.6f); lineTo(16.8f, 19.2f)
+            curveTo(16.1f, 19.4f, 15.3f, 19.5f, 14.5f, 19.5f); curveTo(10.4f, 19.5f, 7.5f, 17f, 7.5f, 14f); curveTo(7.5f, 11f, 10.4f, 8.5f, 14.5f, 8.5f); close()
+        }
+    }
     val Person by lazy {
         filled("person") {
             circle(12f, 8f, 4.2f)

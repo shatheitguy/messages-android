@@ -162,16 +162,14 @@ fun DetailsScreen(threadId: Long) {
     if (confirmDelete) {
         ConfirmDialog(
             title = "Delete Conversation?",
-            message = "This permanently deletes the messages from this phone. It can't be undone.",
+            message = "You can recover it from Recently Deleted for 30 days.",
             confirm = "Delete",
             onDismiss = { confirmDelete = false },
             onConfirm = {
                 confirmDelete = false
-                scope.launch {
-                    withContext(Dispatchers.IO) { store.deleteThreads(listOf(threadId)); Notifier.cancel(ctx, threadId) }
-                    store.refresh()
-                    nav.home()
-                }
+                com.messages.shatheitguy.data.Prefs.get(ctx).trash(listOf(threadId))
+                Notifier.cancel(ctx, threadId)
+                nav.home()
             },
         )
     }
